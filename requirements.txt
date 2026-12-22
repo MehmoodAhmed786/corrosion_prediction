@@ -1,6 +1,7 @@
-streamlit
+streamlit>=1.37.0
 pandas
 matplotlib
+plotly>=5.18.0
 openpyxl
 scikit-learn==1.6.1
 numpy
