@@ -1,6 +1,5 @@
 
 import io
-import random
 import time
 
 import joblib
@@ -22,7 +21,7 @@ from sklearn.metrics import (
 
 st.set_page_config(
     page_title="Corrosion Intelligence Hub",
-    page_icon="🛡️",
+    
     layout="wide",
 )
 
@@ -32,9 +31,6 @@ TARGET = "Corrosion rate (mm/year)"
 
 ALARM_DEFAULT = 0.125
 WARNING_FRACTION_DEFAULT = 0.85
-
-START_WALL_DEFAULT = 10.0
-MIN_WALL_DEFAULT = 6.0
 
 COLORS = {
     "NORMAL": "#159B78",
@@ -97,10 +93,9 @@ st.markdown("""
 
 st.markdown("""
 <div class="hero">
-    <h1>🛡️ Corrosion Intelligence Hub</h1>
+    <h1> Corrosion Intelligence Hub</h1>
     <p>
-        Live forecasting · Risk alerts · Equipment life monitoring
-        · Model explainability
+        Live forecasting · Risk alerts · Model explainability
     </p>
 </div>
 """, unsafe_allow_html=True)
@@ -110,7 +105,7 @@ st.markdown("""
 # FILE UPLOAD AND INITIALIZATION
 # =============================================================================
 
-st.sidebar.header("📂 Model & Dataset")
+st.sidebar.header("Model & Dataset")
 
 st.sidebar.caption(
     "Upload your trained machine learning model and future input dataset."
@@ -401,13 +396,7 @@ def result_frame():
 
     result["Absolute error"] = result["Error"].abs()
 
-    result["Cumulative predicted loss (mm)"] = (
-        result["Predicted"] / 365.0
-    ).cumsum()
 
-    result["Cumulative actual loss (mm)"] = (
-        result["Actual"] / 365.0
-    ).cumsum()
 
     return result
 
@@ -614,7 +603,7 @@ with st.sidebar:
 
     st.divider()
 
-    st.header("⚙️ Forecast Controls")
+    st.header("Forecast Controls")
 
     requested_days = st.number_input(
         "Number of days to predict",
@@ -641,46 +630,24 @@ with st.sidebar:
 
     st.divider()
 
-    wall = st.number_input(
-        "Starting wall thickness (mm)",
-        min_value=0.1,
-        value=START_WALL_DEFAULT,
-        step=0.1,
-    )
 
-    minimum = st.number_input(
-        "Minimum allowable thickness (mm)",
-        min_value=0.0,
-        value=MIN_WALL_DEFAULT,
-        step=0.1,
-    )
 
-    st.caption(
-        "Wall thickness and risk thresholds are assumptions. "
-        "Replace them with approved engineering values."
-    )
+    control_col1, control_col2 = st.columns(2)
 
-    st.divider()
-
-    st.caption("Prediction interval: randomly 2–4 seconds per day.")
-
-    start_col, stop_col = st.columns(2)
-
-    start_clicked = start_col.button(
-        "▶ Start",
+    start_clicked = control_col1.button(
+        "Start forecast",
         type="primary",
         use_container_width=True,
         disabled=st.session_state.running,
     )
-
-    stop_clicked = stop_col.button(
-        "■ Stop",
+    stop_clicked = control_col2.button(
+        "Pause",
         use_container_width=True,
         disabled=not st.session_state.running,
     )
 
     reset_clicked = st.button(
-        "↺ Reset forecast",
+        "Reset forecast",
         use_container_width=True,
     )
 
@@ -689,48 +656,23 @@ with st.sidebar:
 # START / STOP / RESET
 # =============================================================================
 
-if minimum >= wall:
-
-    st.error(
-        "Minimum allowable thickness must be lower than starting wall thickness."
-    )
-
-    st.stop()
-
-
 if start_clicked:
 
     st.session_state.results = pd.DataFrame()
-
     st.session_state.next_index = 0
-
     st.session_state.run_length = int(requested_days)
-
     st.session_state.run_threshold = float(threshold_input)
-
     st.session_state.run_warning_fraction = warning_pct / 100.0
-
     st.session_state.last_notified_day = None
-
     st.session_state.run_complete = False
-
     st.session_state.running = True
-
-    st.session_state.next_due = (
-        time.time() + random.uniform(2.0, 4.0)
-    )
-
+    st.session_state.next_due = time.time() + 2.0
     st.rerun()
 
 
 if stop_clicked:
-
     st.session_state.running = False
-
-    st.info(
-        "Forecast paused. All completed predictions have been retained."
-    )
-
+    st.info("Forecast paused. Completed predictions have been retained.")
     st.rerun()
 
 
@@ -739,6 +681,8 @@ if reset_clicked:
     st.session_state.results = pd.DataFrame()
 
     st.session_state.next_index = 0
+
+    st.session_state.next_due = 0.0
 
     st.session_state.running = False
 
@@ -753,110 +697,28 @@ if reset_clicked:
 # LIVE MONITORING ENGINE
 # =============================================================================
 
-@st.fragment(run_every="250ms")
-def live_monitor():
-
-    res = result_frame()
-
-    threshold = st.session_state.run_threshold
-
-    warning_threshold = (
-        threshold * st.session_state.run_warning_fraction
-    )
-
-    # -------------------------------------------------------------------------
-    # Generate next prediction
-    # -------------------------------------------------------------------------
-
-    if (
-        st.session_state.running
-        and st.session_state.next_index < st.session_state.run_length
-    ):
-
+@st.fragment(run_every="500ms")
+def render_results():
+    if st.session_state.running and st.session_state.next_index < st.session_state.run_length:
         now = time.time()
-
         if now >= st.session_state.next_due:
-
-            idx = st.session_state.next_index
-
-            record = build_record(idx)
-
+            next_record = build_record(st.session_state.next_index)
             st.session_state.results = pd.concat(
-                [
-                    st.session_state.results,
-                    pd.DataFrame([record]),
-                ],
+                [st.session_state.results, pd.DataFrame([next_record])],
                 ignore_index=True,
             )
-
             st.session_state.next_index += 1
+            if next_record["Status"] == "ALARM":
+                st.toast(f"ALARM · Day {next_record[DAY]} · {next_record['Predicted']:.5f} mm/year")
+            elif next_record["Status"] == "WARNING":
+                st.toast(f"Warning · Day {next_record[DAY]} · {next_record['Predicted']:.5f} mm/year")
 
-            st.session_state.next_due = (
-                time.time() + random.uniform(2.0, 4.0)
-            )
-
-            res = result_frame()
-
-            # -------------------------------------------------------------
-            # ALARM NOTIFICATIONS
-            # -------------------------------------------------------------
-
-            if (
-                record["Status"] == "ALARM"
-                and st.session_state.last_notified_day != record[DAY]
-            ):
-
-                st.session_state.last_notified_day = record[DAY]
-
-                st.toast(
-                    f"🚨 ALARM · Day {record[DAY]} · "
-                    f"{record['Predicted']:.5f} mm/year",
-                    icon="🚨",
-                )
-
-                st.error(
-                    f"ALARM DETECTED — Day {record[DAY]}: "
-                    f"Predicted corrosion rate "
-                    f"{record['Predicted']:.5f} mm/year. "
-                    f"Main model driver: {record['Driver']}."
-                )
-
-            elif record["Status"] == "WARNING":
-
-                st.toast(
-                    f"⚠️ Warning on Day {record[DAY]} · "
-                    f"{record['Predicted']:.5f} mm/year",
-                    icon="⚠️",
-                )
-
-            # -------------------------------------------------------------
-            # FINISH
-            # -------------------------------------------------------------
-
-            if (
-                st.session_state.next_index
-                >= st.session_state.run_length
-            ):
-
+            if st.session_state.next_index >= st.session_state.run_length:
                 st.session_state.running = False
-
                 st.session_state.run_complete = True
-
-                st.success(
-                    f"Forecast complete: {len(res)} days evaluated."
-                )
-
-        elif st.session_state.running:
-
-            remaining = max(
-                0.0,
-                st.session_state.next_due - now,
-            )
-
-            st.caption(
-                f"Next daily prediction in approximately "
-                f"{remaining:.1f} seconds..."
-            )
+                st.rerun(scope="app")
+            else:
+                st.session_state.next_due = time.time() + 2.0
 
     # -------------------------------------------------------------------------
     # No results yet
@@ -867,8 +729,8 @@ def live_monitor():
     if res.empty:
 
         st.info(
-            "Choose the forecast horizon in the sidebar and press Start. "
-            "The first prediction will appear after 2–4 seconds."
+            "Choose the forecast horizon and press Start. "
+            "One record will be predicted every two seconds."
         )
 
         return
@@ -937,7 +799,7 @@ def live_monitor():
     # LIVE FORECAST GRAPH
     # -------------------------------------------------------------------------
 
-    st.subheader("📈 Live Forecast Graph")
+    st.subheader("Live Forecast Graph")
 
     plot_live_forecast(
         res,
@@ -949,7 +811,7 @@ def live_monitor():
     # INDIVIDUAL PARAMETER GRAPHS
     # -------------------------------------------------------------------------
 
-    st.subheader("🔬 Individual Parameter Relationships")
+    st.subheader("Individual Parameter Relationships")
 
     st.caption(
         "Separate views of each input parameter against corrosion rate. "
@@ -974,107 +836,10 @@ def live_monitor():
         feature_chart(res, "Iron (ppm)")
 
     # -------------------------------------------------------------------------
-    # EQUIPMENT LIFE
-    # -------------------------------------------------------------------------
-
-    pred_loss = float(
-        res["Cumulative predicted loss (mm)"].iloc[-1]
-    )
-
-    actual_loss = float(
-        res["Cumulative actual loss (mm)"].iloc[-1]
-    )
-
-    wall_left = wall - pred_loss
-
-    average_rate = float(res["Predicted"].mean())
-
-    remaining_allowance = max(
-        0.0,
-        wall_left - minimum,
-    )
-
-    life_years = (
-        remaining_allowance / average_rate
-        if average_rate > 0
-        else np.nan
-    )
-
-    st.subheader("🏭 Equipment Condition & Expected Life")
-
-    l1, l2, l3, l4 = st.columns(4)
-
-    l1.metric(
-        "Predicted metal loss",
-        f"{pred_loss:.4f} mm",
-        f"Actual: {actual_loss:.4f} mm",
-    )
-
-    l2.metric(
-        "Estimated wall remaining",
-        f"{wall_left:.3f} mm",
-        f"Minimum: {minimum:.2f} mm",
-    )
-
-    l3.metric(
-        "Estimated remaining life",
-        f"{life_years:.1f} years"
-        if np.isfinite(life_years)
-        else "N/A",
-    )
-
-    l4.metric(
-        "Wall thickness status",
-        "Below minimum"
-        if wall_left <= minimum
-        else "Above minimum",
-        "Based on assumed thickness",
-    )
-
-    life_fig = go.Figure()
-
-    life_fig.add_trace(
-        go.Scatter(
-            x=res[DAY],
-            y=res["Cumulative actual loss (mm)"],
-            name="Actual metal loss",
-            line=dict(color="#315A7D", width=2),
-        )
-    )
-
-    life_fig.add_trace(
-        go.Scatter(
-            x=res[DAY],
-            y=res["Cumulative predicted loss (mm)"],
-            name="Predicted metal loss",
-            line=dict(
-                color="#D94B4B",
-                width=2,
-                dash="dash",
-            ),
-        )
-    )
-
-    life_fig.update_layout(
-        title="Cumulative wall loss over forecast period",
-        xaxis_title="Time (Day)",
-        yaxis_title="Metal loss (mm)",
-    )
-
-    make_chart(life_fig, 330)
-
-    st.caption(
-        "Life estimate assumes uniform corrosion, one record per day, "
-        "a constant future average predicted rate, and the entered "
-        "starting/minimum thickness. This is a screening estimate, "
-        "not a remaining-life certification."
-    )
-
-    # -------------------------------------------------------------------------
     # ALARM LOG
     # -------------------------------------------------------------------------
 
-    st.subheader("🚨 Alarm & Warning Event Log")
+    st.subheader("Alarm & Warning Event Log")
 
     events = res[
         res.Status.isin(["WARNING", "ALARM"])
@@ -1130,7 +895,7 @@ def live_monitor():
         )
 
         st.download_button(
-            "⬇ Download Completed Predictions (CSV)",
+            "Download Completed Predictions (CSV)",
             res.to_csv(index=False).encode("utf-8"),
             file_name="corrosion_predictions.csv",
             mime="text/csv",
@@ -1138,8 +903,8 @@ def live_monitor():
         )
 
 
-# Run live monitoring.
-live_monitor()
+# The dashboard refreshes in an isolated fragment; the rest of the page stays still.
+render_results()
 
 
 # =============================================================================
@@ -1152,7 +917,7 @@ if not res.empty:
 
     st.divider()
 
-    st.header("📊 Model Validation")
+    st.header("Model Validation")
 
     actual = res["Actual"].to_numpy()
 
@@ -1192,27 +957,49 @@ if not res.empty:
         f"{r2:.4f}" if np.isfinite(r2) else "N/A",
     )
 
-    with st.expander("Prediction Error Analysis"):
+    st.subheader("Validation metric trends")
+    if len(res) > 1:
+        cumulative = pd.DataFrame({
+            "Records evaluated": np.arange(2, len(res) + 1),
+            "R²": [r2_score(actual[:n], predicted[:n])
+                  if np.var(actual[:n]) > 0 else np.nan
+                  for n in range(2, len(res) + 1)],
+            "MAE (mm/year)": [mean_absolute_error(actual[:n], predicted[:n])
+                               for n in range(2, len(res) + 1)],
+            "RMSE (mm/year)": [np.sqrt(mean_squared_error(actual[:n], predicted[:n]))
+                                for n in range(2, len(res) + 1)],
+        })
+        metric_tabs = st.tabs(["R² trend", "MAE and RMSE trend", "Actual vs predicted", "Residuals"])
+        with metric_tabs[0]:
+            r2_fig = px.line(cumulative, x="Records evaluated", y="R²", markers=True,
+                             title="Cumulative R² as records are evaluated")
+            r2_fig.add_hline(y=1, line_dash="dot", line_color="gray")
+            make_chart(r2_fig, 330)
+        with metric_tabs[1]:
+            error_fig = px.line(cumulative, x="Records evaluated",
+                                y=["MAE (mm/year)", "RMSE (mm/year)"], markers=True,
+                                title="Cumulative prediction error")
+            make_chart(error_fig, 330)
+        with metric_tabs[2]:
+            scatter_fig = px.scatter(res, x="Actual", y="Predicted", color="Status",
+                                     hover_data=[DAY], title="Actual vs predicted corrosion rate")
+            low = float(min(actual.min(), predicted.min()))
+            high = float(max(actual.max(), predicted.max()))
+            scatter_fig.add_shape(type="line", x0=low, y0=low, x1=high, y1=high,
+                                  line=dict(dash="dash", color="gray"))
+            make_chart(scatter_fig, 360)
+        with metric_tabs[3]:
+            residual_fig = px.scatter(res, x=DAY, y="Error", color="Status",
+                                      title="Prediction residuals by day")
+            residual_fig.add_hline(y=0, line_dash="dash", line_color="gray")
+            make_chart(residual_fig, 330)
+    else:
+        st.info("Validation metric trend graphs become available after at least two predictions.")
 
-        err_fig = px.histogram(
-            res,
-            x="Error",
-            nbins=30,
-            title="Prediction Error Distribution (Predicted − Actual)",
-        )
-
-        err_fig.add_vline(
-            x=0,
-            line_dash="dash",
-            line_color="gray",
-        )
-
-        make_chart(err_fig, 320)
-
-        st.caption(
-            "Metrics describe only the days evaluated in this run. "
-            "They are not a substitute for a separate held-out test set."
-        )
+    st.caption(
+        "Metrics describe only the evaluated records in this run. "
+        "They are not a substitute for a separate held-out test set."
+    )
 
 
 # =============================================================================
@@ -1221,7 +1008,7 @@ if not res.empty:
 
 st.divider()
 
-st.header("🎛️ Interactive Scenario Simulator")
+st.header("Interactive Scenario Simulator")
 
 st.write(
     "Change pH, chloride and iron to test a hypothetical input "
@@ -1309,7 +1096,7 @@ sc3.metric(
 # MODEL FEATURE IMPORTANCE
 # =============================================================================
 
-with st.expander("🧠 Model Feature Importance"):
+with st.expander("Model Feature Importance"):
 
     importances = getattr(
         model,
